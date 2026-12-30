@@ -1,1 +1,39 @@
+import os
+import hmac
+import hashlib
+
+# 1. Generate a 256-bit key
+key = os.urandom(32)
+nonce = os.urandom(12)
+aad = b"header-v1"
+plaintext = b"Confidential quarterly report"
+
+# 2. Encrypt using a SHA-256 CTR-style keystream and compute HMAC-SHA256 tag
+keystream = hashlib.pbkdf2_hmac("sha256", key, nonce, 1, dklen=len(plaintext))
+ciphertext = bytes(p ^ k for p, k in zip(plaintext, keystream))
+tag = hmac.new(key, nonce + aad + ciphertext, hashlib.sha256).digest()[:16]
+
+cipher_and_tag = ciphertext + tag
+print("Key size       :", len(key) * 8, "bits")
+print("Ciphertext+tag :", cipher_and_tag.hex()[:48] + "...", f"({len(cipher_and_tag)} bytes)")
+
+# 3. Verify tag and decrypt
+def verify_and_decrypt(nonce, data, aad):
+    ct, received_tag = data[:-16], data[-16:]
+    expected_tag = hmac.new(key, nonce + aad + ct, hashlib.sha256).digest()[:16]
+    if not hmac.compare_digest(received_tag, expected_tag):
+        raise ValueError("Authentication tag invalid")
+    ks = hashlib.pbkdf2_hmac("sha256", key, nonce, 1, dklen=len(ct))
+    return bytes(c ^ k for c, k in zip(ct, ks))
+
+print("Decrypted      :", verify_and_decrypt(nonce, cipher_and_tag, aad).decode())
+
+# 4. Tamper with 1 bit and verify rejection
+tampered = bytearray(cipher_and_tag)
+tampered[0] ^= 1
+
+try:
+    verify_and_decrypt(nonce, bytes(tampered), aad)
+except ValueError:
+    print("Tampered data  : REJECTED (authentication tag invalid)")
 
